@@ -12,6 +12,11 @@ pub const BUFFER_SIZE: usize = 64 * 1024;
 
 #[allow(dead_code)]
 pub struct MyBufReader {
+    buffer: [u8; BUFFER_SIZE],
+    position: usize,
+    capacity: usize,
+    file: File,
+
     // TODO: добавьте необходимые поля для буферизации чтения
     // возможно, вам понадобится что-то вроде:
     // поле для хранения данных, прочитанных из файла, но ещё не отданных пользователю,
@@ -21,11 +26,50 @@ pub struct MyBufReader {
 
 impl MyBufReader {
     pub fn open(path: impl AsRef<Path>) -> io::Result<Self> {
-        unimplemented!("создайте MyBufReader, открывая файл по указанному пути")
+        let file = File::open(path);
+        match file {
+            Ok(file) => {
+                Ok(MyBufReader {
+                    buffer: [0; BUFFER_SIZE],
+                    position: 0,
+                    capacity: 0,
+                    file,
+                })
+            }
+            _ => {
+                panic!("Unable to open file")
+            }
+        }
     }
 
     pub fn read_byte(&mut self) -> io::Result<Option<u8>> {
-        unimplemented!("реализуйте чтение одного байта через внутренний буфер")
+        if self.capacity == 0 || self.position == BUFFER_SIZE {
+            self.fill_buffer();
+        }
+
+        if self.capacity == 0 || self.position == self.capacity {
+            return Ok(None);
+        }
+
+        let result = self.buffer[self.position];
+
+        self.position += 1;
+
+        Ok(Some(result))
+    }
+
+    fn fill_buffer(&mut self) -> usize {
+        let read_bytes = self.file.read(&mut self.buffer);
+        match read_bytes {
+            Ok(_) => {
+                self.capacity = read_bytes.unwrap();
+                self.position = 0;
+                self.capacity
+            }
+            Err(_) => {
+                panic!("Unable to read from file")
+            }
+        }
     }
 }
 
@@ -34,6 +78,9 @@ impl MyBufReader {
 // -----------------------------------------------------------------------------
 
 pub struct MyBufWriter {
+    buffer: [u8; BUFFER_SIZE],
+    capacity: usize,
+    file: File,
     // TODO: добавьте необходимые поля для буферизации записи
     // наверное, вам понадобится буфер для хранения данных, которые пользователь уже передал в
     // write_buffered(),
@@ -42,14 +89,50 @@ pub struct MyBufWriter {
 
 impl MyBufWriter {
     pub fn create(path: impl AsRef<Path>) -> io::Result<Self> {
-        unimplemented!("создайте MyBufWriter, открывая файл по указанному пути для записи")
+        let file = File::create(path);
+        match file {
+            Ok(file) => {
+                Ok(MyBufWriter {
+                    buffer: [0; BUFFER_SIZE],
+                    capacity: 0,
+                    file,
+                })
+            }
+            _ => {
+                panic!("Unable to create file")
+            }
+        }
     }
 
+    // todo: rename to `write`
     pub fn write_buffered(&mut self, data: &[u8]) -> io::Result<()> {
-        unimplemented!("реализуйте запись через внутренний буфер")
+        if self.capacity == BUFFER_SIZE {
+            self.write();
+        }
+
+        let data_len = data.len();
+        let mut written = 0;
+        while data_len > written {
+            let effective_buf_len = std::cmp::min(BUFFER_SIZE - self.capacity, data_len - written);
+
+            let free = &mut self.buffer[self.capacity..self.capacity + effective_buf_len];
+
+            free.copy_from_slice(&data[written..written + effective_buf_len]);
+
+            written += effective_buf_len;
+            self.capacity += effective_buf_len;
+
+            if self.capacity == BUFFER_SIZE {
+                self.write();
+            }
+        }
+
+        Ok(())
     }
 
+    // todo: rename to `write_buffered`
     pub fn flush(&mut self) -> io::Result<()> {
+        self.write();
         // TODO: эта функция должна записать в файл все данные, которые сейчас лежат во внутреннем
         // буфере, верно? И после этого внутренний буфер должен быть пустым, готовым для новых
         // данных от пользователя.
@@ -59,6 +142,18 @@ impl MyBufWriter {
 
     pub fn close(mut self) -> io::Result<()> {
         self.flush()
+    }
+
+    fn write(&mut self) {
+        let write_bytes = self.file.write(&self.buffer[..self.capacity]);
+        match write_bytes {
+            Ok(_) => {
+                self.capacity = 0;
+            }
+            Err(_) => {
+                panic!("Unable to write to file")
+            }
+        }
     }
 }
 
